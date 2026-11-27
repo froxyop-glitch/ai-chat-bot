@@ -1,0 +1,5 @@
+<!-- Favicon placeholder / public assets directory -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="16" fill="#DA7756"/>
+  <path d="M22 44V20h12c5.5 0 9 3.2 9 8.2 0 3.7-2 6.5-5.3 7.6L44 44h-5.8l-5.5-7.4H27V44h-5zm5-11.6h6.4c2.8 0 4.5-1.5 4.5-4s-1.7-4-4.5-4H27v8z" fill="#FAF9F5"/>
+</svg>

@@ -1,0 +1,27 @@
+services:
+  - type: web
+    name: rust-ai-chatbot
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: rustchat-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: LEPTOS_ENV
+        value: PROD
+      - key: DATABASE_URL
+        value: sqlite://data/chatbot.db?mode=rwc
+      - key: LLM_PROVIDER
+        value: openai
+      - key: LLM_MODEL
+        value: gpt-4o-mini
+      - key: ALLOW_CLIENT_API_KEYS
+        value: "true"
+      - key: LLM_API_KEY
+        sync: false
+      - key: IMAGE_API_KEY
+        sync: false
