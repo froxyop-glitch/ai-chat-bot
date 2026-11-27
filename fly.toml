@@ -1,33 +1,43 @@
-app = "rust-ai-chatbot"
-primary_region = "iad"
+# fly.toml app configuration file generated for ai-chat-bot-sxyd8a on 2026-11-27T19:09:49Z
+#
+# See https://docs.fly.io/reference/configuration for information about how to use this file.
+#
+
+app = 'ai-chat-bot-sxyd8a'
+primary_region = 'sin'
 
 [build]
-  dockerfile = "Dockerfile"
+  dockerfile = 'Dockerfile'
 
 [env]
-  HOST = "0.0.0.0"
-  PORT = "3000"
-  LEPTOS_ENV = "PROD"
-  DATABASE_URL = "sqlite://data/chatbot.db?mode=rwc"
-  LLM_PROVIDER = "openai"
-  LLM_MODEL = "gpt-4o-mini"
-  ALLOW_CLIENT_API_KEYS = "true"
+  ALLOW_CLIENT_API_KEYS = 'true'
+  DATABASE_URL = 'sqlite://data/chatbot.db?mode=rwc'
+  HOST = '0.0.0.0'
+  LEPTOS_ENV = 'PROD'
+  LLM_MODEL = 'gpt-4o-mini'
+  LLM_PROVIDER = 'openai'
+  PORT = '3000'
+
+[[mounts]]
+  source = 'rustchat_data'
+  destination = '/app/data'
 
 [http_service]
   internal_port = 3000
   force_https = true
-  auto_stop_machines = "stop"
+  auto_stop_machines = 'stop'
   auto_start_machines = true
   min_machines_running = 0
-  processes = ["app"]
+  processes = ['app']
 
   [[http_service.checks]]
-    interval = "30s"
-    timeout = "5s"
-    grace_period = "10s"
-    method = "GET"
-    path = "/api/health"
+    interval = '30s'
+    timeout = '5s'
+    grace_period = '10s'
+    method = 'GET'
+    path = '/api/health'
 
-[mounts]
-  source = "rustchat_data"
-  destination = "/app/data"
+[[vm]]
+  memory = '1gb'
+  cpu_kind = 'shared'
+  cpus = 1
