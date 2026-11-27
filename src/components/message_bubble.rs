@@ -76,7 +76,11 @@ pub fn MessageBubble(
                     .collect_view()}
 
                 {image_url.map(|url| {
-                    let download_href = format!("{}?download=1", url);
+                    let download_href = if url.starts_with("data:") || url.starts_with("blob:") {
+                        url.clone()
+                    } else {
+                        format!("{}?download=1", url)
+                    };
                     view! {
                         <div class="generated-image-card">
                             <img src=url.clone() alt="AI generated image" loading="lazy"/>

@@ -53,9 +53,17 @@ pub struct PublicServerConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChatHistoryItem {
+    pub role: String,
+    pub content: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ChatStreamRequest {
     pub chat_id: String,
     pub message: String,
+    #[serde(default)]
+    pub history: Vec<ChatHistoryItem>,
     #[serde(default)]
     pub config: Option<ClientAiConfig>,
 }

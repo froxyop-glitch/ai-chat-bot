@@ -8,8 +8,8 @@ use crate::components::{
 };
 #[allow(unused_imports)]
 use crate::models::{
-    ChatSession, ClientAiConfig, CodeArtifact, CreateChatRequest, Message, PublicServerConfig,
-    SsePayload,
+    ChatHistoryItem, ChatSession, ClientAiConfig, CodeArtifact, CreateChatRequest, Message,
+    PublicServerConfig, SsePayload,
 };
 use leptos::*;
 use leptos_meta::*;
@@ -34,8 +34,8 @@ pub fn App() -> impl IntoView {
     let (streaming_status, set_streaming_status) = create_signal::<Option<String>>(None);
     let (error_banner, set_error_banner) = create_signal::<Option<String>>(None);
 
-    // Hydrate theme, client BYOK settings, server config, and existing chats from SQLite backend
-    #[cfg(feature = "hydrate")]
+    // Hydrate theme, client BYOK settings, server config, and existing chats
+    #[cfg(any(feature = "hydrate", feature = "csr"))]
     create_effect(move |_| {
         set_dark_mode.set(wasm::load_dark_mode());
         set_client_config.set(wasm::load_client_config());
@@ -45,6 +45,19 @@ pub fn App() -> impl IntoView {
                     set_server_config.set(Some(cfg));
                 }
             }
+
+            #[cfg(feature = "csr")]
+            {
+                let list = wasm::load_local_chats();
+                let first_id = list.first().map(|c| c.id.clone());
+                set_chats.set(list);
+                if let Some(cid) = first_id {
+                    set_active_chat_id.set(Some(cid.clone()));
+                    set_messages.set(wasm::load_local_messages(&cid));
+                }
+            }
+
+            #[cfg(feature = "hydrate")]
             if let Ok(resp) = gloo_net::http::Request::get("/api/chats").send().await {
                 if let Ok(list) = resp.json::<Vec<ChatSession>>().await {
                     let first_id = list.first().map(|c| c.id.clone());
@@ -95,6 +108,12 @@ pub fn App() -> impl IntoView {
         set_active_chat_id.set(Some(chat_id.clone()));
         set_active_artifact.set(None);
         set_error_banner.set(None);
+
+        #[cfg(feature = "csr")]
+        {
+            set_messages.set(wasm::load_local_messages(&chat_id));
+        }
+
         #[cfg(feature = "hydrate")]
         spawn_local(async move {
             if let Ok(resp) =
@@ -112,6 +131,25 @@ pub fn App() -> impl IntoView {
     let new_chat = Callback::new(move |_| {
         set_error_banner.set(None);
         set_active_artifact.set(None);
+
+        #[cfg(feature = "csr")]
+        {
+            let created = ChatSession {
+                id: uuid::Uuid::new_v4().to_string(),
+                user_id: "local-user".to_string(),
+                title: "New Chat".to_string(),
+                created_at: String::new(),
+                updated_at: String::new(),
+            };
+            let cid = created.id.clone();
+            set_chats.update(|list| {
+                list.insert(0, created);
+                wasm::save_local_chats(list);
+            });
+            set_active_chat_id.set(Some(cid));
+            set_messages.set(vec![]);
+        }
+
         #[cfg(feature = "hydrate")]
         spawn_local(async move {
             if let Ok(req) = gloo_net::http::Request::post("/api/chats")
@@ -130,6 +168,24 @@ pub fn App() -> impl IntoView {
     });
 
     let delete_chat = Callback::new(move |chat_id: String| {
+        #[cfg(feature = "csr")]
+        {
+            wasm::delete_local_messages(&chat_id);
+            set_chats.update(|list| {
+                list.retain(|c| c.id != chat_id);
+                wasm::save_local_chats(list);
+            });
+            if active_chat_id.get_untracked().as_deref() == Some(chat_id.as_str()) {
+                let next_id = chats.get_untracked().first().map(|c| c.id.clone());
+                set_active_chat_id.set(next_id.clone());
+                if let Some(nid) = next_id {
+                    set_messages.set(wasm::load_local_messages(&nid));
+                } else {
+                    set_messages.set(vec![]);
+                }
+            }
+        }
+
         #[cfg(feature = "hydrate")]
         spawn_local(async move {
             let _ = gloo_net::http::Request::delete(&format!("/api/chats/{}", chat_id))
@@ -160,82 +216,161 @@ pub fn App() -> impl IntoView {
 
     let send_message = Callback::new(move |prompt: String| {
         set_error_banner.set(None);
-        #[cfg(feature = "hydrate")]
+        #[cfg(any(feature = "hydrate", feature = "csr"))]
         spawn_local(async move {
             let chat_id = match active_chat_id.get_untracked() {
                 Some(id) => id,
                 None => {
-                    let Ok(req) = gloo_net::http::Request::post("/api/chats")
-                        .json(&CreateChatRequest { title: None })
-                    else {
-                        set_error_banner.set(Some("Failed to prepare chat request".into()));
-                        return;
-                    };
-                    let Ok(resp) = req.send().await else {
-                        set_error_banner.set(Some("Failed to create new chat session".into()));
-                        return;
-                    };
-                    let Ok(created) = resp.json::<ChatSession>().await else {
-                        set_error_banner.set(Some("Invalid server response".into()));
-                        return;
-                    };
-                    let cid = created.id.clone();
-                    set_chats.update(|list| list.insert(0, created));
-                    set_active_chat_id.set(Some(cid.clone()));
-                    cid
+                    #[cfg(feature = "csr")]
+                    {
+                        let created = ChatSession {
+                            id: uuid::Uuid::new_v4().to_string(),
+                            user_id: "local-user".to_string(),
+                            title: "New Chat".to_string(),
+                            created_at: String::new(),
+                            updated_at: String::new(),
+                        };
+                        let cid = created.id.clone();
+                        set_chats.update(|list| {
+                            list.insert(0, created);
+                            wasm::save_local_chats(list);
+                        });
+                        set_active_chat_id.set(Some(cid.clone()));
+                        cid
+                    }
+                    #[cfg(feature = "hydrate")]
+                    {
+                        let Ok(req) = gloo_net::http::Request::post("/api/chats")
+                            .json(&CreateChatRequest { title: None })
+                        else {
+                            set_error_banner.set(Some("Failed to prepare chat request".into()));
+                            return;
+                        };
+                        let Ok(resp) = req.send().await else {
+                            set_error_banner.set(Some("Failed to create new chat session".into()));
+                            return;
+                        };
+                        let Ok(created) = resp.json::<ChatSession>().await else {
+                            set_error_banner.set(Some("Invalid server response".into()));
+                            return;
+                        };
+                        let cid = created.id.clone();
+                        set_chats.update(|list| list.insert(0, created));
+                        set_active_chat_id.set(Some(cid.clone()));
+                        cid
+                    }
                 }
             };
 
+            let history: Vec<ChatHistoryItem> = {
+                #[cfg(feature = "csr")]
+                {
+                    messages
+                        .get_untracked()
+                        .into_iter()
+                        .map(|m| ChatHistoryItem {
+                            role: m.role,
+                            content: m.content,
+                        })
+                        .collect()
+                }
+                #[cfg(not(feature = "csr"))]
+                {
+                    vec![]
+                }
+            };
+
+            let user_msg = Message {
+                id: format!("user-{}", messages.get_untracked().len()),
+                chat_id: chat_id.clone(),
+                role: "user".to_string(),
+                content: prompt.clone(),
+                image_url: None,
+                pdf_url: None,
+                pdf_title: None,
+                created_at: String::new(),
+            };
+
             set_messages.update(|list| {
-                list.push(Message {
-                    id: format!("temp-user-{}", list.len()),
-                    chat_id: chat_id.clone(),
-                    role: "user".to_string(),
-                    content: prompt.clone(),
-                    image_url: None,
-                    pdf_url: None,
-                    pdf_title: None,
-                    created_at: String::new(),
-                });
+                list.push(user_msg);
+                #[cfg(feature = "csr")]
+                wasm::save_local_messages(&chat_id, list);
             });
+
+            #[cfg(feature = "csr")]
+            {
+                let derived = derive_local_title(&prompt);
+                set_chats.update(|list| {
+                    for c in list.iter_mut() {
+                        if c.id == chat_id && c.title == "New Chat" {
+                            c.title = derived.clone();
+                        }
+                    }
+                    wasm::save_local_chats(list);
+                });
+            }
 
             set_is_streaming.set(true);
             set_streaming_text.set(String::new());
             set_streaming_status.set(None);
 
             let cfg_snapshot = client_config.get_untracked();
-            let res = wasm::stream_chat_sse(chat_id.clone(), prompt, Some(cfg_snapshot), |event| match event {
-                SsePayload::ChatUpdated { chat_id: cid, title } => {
-                    set_chats.update(|list| {
-                        for c in list.iter_mut() {
-                            if c.id == cid {
-                                c.title = title.clone();
+            let cid_for_done = chat_id.clone();
+            let res = wasm::stream_chat_sse(
+                chat_id,
+                prompt,
+                history,
+                Some(cfg_snapshot),
+                move |event| match event {
+                    SsePayload::ChatUpdated { chat_id: cid, title } => {
+                        set_chats.update(|list| {
+                            for c in list.iter_mut() {
+                                if c.id == cid {
+                                    c.title = title.clone();
+                                }
+                            }
+                            #[cfg(feature = "csr")]
+                            wasm::save_local_chats(list);
+                        });
+                    }
+                    SsePayload::Token { text } => {
+                        set_streaming_status.set(None);
+                        set_streaming_text.update(|s| s.push_str(&text));
+                    }
+                    SsePayload::Status { text } => {
+                        set_streaming_status.set(Some(text));
+                    }
+                    SsePayload::ImageGenerated { .. } | SsePayload::PdfGenerated { .. } => {}
+                    SsePayload::Done { mut message } => {
+                        #[cfg(feature = "csr")]
+                        if message.pdf_url.as_deref() == Some("wasm-local") {
+                            let title = message
+                                .pdf_title
+                                .clone()
+                                .unwrap_or_else(|| "AI Report".to_string());
+                            message.pdf_url = wasm::create_pdf_blob_url(&title, &message.content);
+                        }
+
+                        if let Some(artifact) =
+                            extract_primary_artifact(&message.id, &message.content)
+                        {
+                            if artifact.is_previewable {
+                                set_active_artifact.set(Some(artifact));
                             }
                         }
-                    });
-                }
-                SsePayload::Token { text } => {
-                    set_streaming_status.set(None);
-                    set_streaming_text.update(|s| s.push_str(&text));
-                }
-                SsePayload::Status { text } => {
-                    set_streaming_status.set(Some(text));
-                }
-                SsePayload::ImageGenerated { .. } | SsePayload::PdfGenerated { .. } => {}
-                SsePayload::Done { message } => {
-                    if let Some(artifact) = extract_primary_artifact(&message.id, &message.content) {
-                        if artifact.is_previewable {
-                            set_active_artifact.set(Some(artifact));
-                        }
+                        set_messages.update(|list| {
+                            list.push(message);
+                            #[cfg(feature = "csr")]
+                            wasm::save_local_messages(&cid_for_done, list);
+                        });
+                        set_streaming_text.set(String::new());
+                        set_streaming_status.set(None);
                     }
-                    set_messages.update(|list| list.push(message));
-                    set_streaming_text.set(String::new());
-                    set_streaming_status.set(None);
-                }
-                SsePayload::Error { message } => {
-                    set_error_banner.set(Some(message));
-                }
-            })
+                    SsePayload::Error { message } => {
+                        set_error_banner.set(Some(message));
+                    }
+                },
+            )
             .await;
 
             if let Err(err) = res {
@@ -264,8 +399,11 @@ pub fn App() -> impl IntoView {
     });
 
     view! {
-        <Stylesheet id="leptos" href="/pkg/rust-ai-chatbot.css"/>
-        <Link rel="icon" type_="image/svg+xml" href="/favicon.svg"/>
+        {#[cfg(not(feature = "csr"))]
+        view! {
+            <Stylesheet id="leptos" href="/pkg/rust-ai-chatbot.css"/>
+            <Link rel="icon" type_="image/svg+xml" href="/favicon.svg"/>
+        }}
         <Title text="RustChat — 100% Rust AI Workspace"/>
 
         <div class=move || {
@@ -314,5 +452,25 @@ pub fn App() -> impl IntoView {
                 on_close=close_settings
             />
         </div>
+    }
+}
+
+#[cfg(feature = "csr")]
+fn derive_local_title(prompt: &str) -> String {
+    let cleaned = prompt
+        .trim_start_matches("/generate-image")
+        .trim_start_matches("/make-pdf")
+        .trim();
+    let base = if cleaned.is_empty() {
+        prompt.trim()
+    } else {
+        cleaned
+    };
+    let mut chars = base.chars();
+    let truncated: String = chars.by_ref().take(48).collect();
+    if chars.next().is_some() {
+        format!("{}...", truncated.trim_end())
+    } else {
+        truncated
     }
 }

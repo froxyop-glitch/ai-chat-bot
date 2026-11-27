@@ -1,66 +1,56 @@
-# RustChat — 100% Rust Hostable AI Chatbot Website
+# RustChat — Hostable Rust AI Chatbot (Netlify + Docker/PaaS)
 
-A production-ready, hostable full-stack AI chatbot web application written entirely in Rust (Axum backend + Leptos WebAssembly frontend), styled with a Claude-inspired minimalist UI.
+A production-ready, hostable AI chatbot web application built with **Rust + Leptos WebAssembly**, styled with a Claude-inspired minimalist UI.
 
-## Features
-
-- **Real-time SSE Streaming**: Token-by-token responses via Server-Sent Events (`/api/chat/stream`) and SQLite persistence (`sqlx`).
-- **Syntax Highlighting & Live Artifacts**: Server-side Rust `syntect` highlighting (`/api/highlight`), one-click Copy Code, and a split-screen **Artifacts** panel with live sandboxed `<iframe>` previews for HTML/CSS/JS/SVG.
-- **Pure-Rust PDF Generation**: `pulldown-cmark` + `printpdf` compiles responses or `/make-pdf` reports into downloadable `.pdf` files (`/api/pdf`).
-- **AI Image Generation**: Supports `/generate-image` and natural tool-calling via OpenAI DALL-E 3, Flux, or Gemini Imagen.
-- **Host-Ready Settings (BYOK + Server Keys)**:
-  - Works out-of-the-box with server environment keys (`LLM_API_KEY`, `IMAGE_API_KEY`).
-  - Also includes an in-app **⚙ Settings** modal so visitors can supply their own OpenAI-compatible, Anthropic, or Gemini keys stored only in browser `localStorage` (toggleable via `ALLOW_CLIENT_API_KEYS`).
-- **Cloud-Ready Binding & Health Check**: Automatically binds `0.0.0.0:$PORT` and exposes `GET /api/health` + `GET /api/config`.
+It supports **two deployment modes** from the same codebase:
+1. **Netlify (Static WASM + Edge Functions)** — Compiles the full Leptos UI, `localStorage` persistence, syntax highlighting (`src/highlight_wasm.rs`), live HTML/SVG Artifacts, and pure-Rust PDF generation (`src/pdf_wasm.rs`) into WebAssembly via **Trunk**, paired with **Netlify Edge Functions** (`netlify/edge-functions/`) for zero-buffer real-time SSE token streaming.
+2. **Docker / Render / Fly.io / Railway (Full-Stack Rust SSR + SQLite)** — Runs `axum` + `sqlx` SQLite + `printpdf` + `syntect` via `cargo-leptos`.
 
 ---
 
-## Option A: Deploy with Docker / Docker Compose (Any VPS)
+## Option 1: Deploy to Netlify (Recommended for Static + Edge)
 
-```bash
-cp .env.example .env
-# Edit .env and set LLM_API_KEY (and optional IMAGE_API_KEY)
-docker compose up -d --build
-```
-
-The server listens on `http://0.0.0.0:3000` with persistent SQLite, generated images, and PDFs stored in `./data`.
-
-> **Reverse Proxy Tip (Nginx / Caddy):** For Caddy, SSE works out of the box (`reverse_proxy localhost:3000`). For Nginx, set `proxy_buffering off;` on `/api/chat/stream` so tokens stream smoothly without buffering.
-
----
-
-## Option B: Deploy to Render (Blueprint)
-
-1. Push this folder to a GitHub repository.
-2. In Render, choose **New + -> Blueprint** and select the repo (`render.yaml` is preconfigured with Docker, `/app/data` persistent disk, and `/api/health`).
-3. Set `LLM_API_KEY` (and optionally `IMAGE_API_KEY`) in the Render Environment tab.
+1. Go to [app.netlify.com](https://app.netlify.com/) → **Add new site** → **Import an existing project**.
+2. Connect GitHub and select `froxyop-glitch/ai-chat-bot`.
+3. Netlify automatically detects `netlify.toml`:
+   - **Build command**: `bash scripts/netlify-build.sh` (installs `rustup` + `wasm32-unknown-unknown` + `trunk` and runs `trunk build --release`)
+   - **Publish directory**: `dist`
+   - **Edge Functions**: `/api/chat/stream`, `/api/config`, `/api/health`
+4. Optional Environment Variables in **Site configuration → Environment variables**:
+   - `LLM_PROVIDER` (`openai`, `anthropic`, or `gemini`)
+   - `LLM_MODEL` (e.g. `gpt-4o-mini`, `claude-3-5-sonnet-latest`, `gemini-2.5-flash`)
+   - `LLM_API_KEY` (your API key; or leave unset and let visitors enter their own key in **⚙ Settings**)
+   - `IMAGE_API_KEY` (optional, defaults to `LLM_API_KEY`)
+   - `ALLOW_CLIENT_API_KEYS` (`true` by default)
+5. Click **Deploy site**!
 
 ---
 
-## Option C: Deploy to Fly.io
+## Option 2: Deploy Full-Stack Rust SSR + SQLite (Docker / Render / Fly.io / Railway)
 
-```bash
-fly launch --no-deploy
-fly volumes create rustchat_data --size 1 --region iad
-fly secrets set LLM_API_KEY=your-key-here IMAGE_API_KEY=your-key-here
-fly deploy
-```
-
----
-
-## Option D: Deploy to Railway
-
-1. Push this folder to GitHub and create a new Railway project from the repository (`railway.json` + `Dockerfile` are preconfigured).
-2. Add a persistent volume mounted at `/app/data` and set `LLM_API_KEY` in Railway Variables.
+- **Docker Compose**:
+  ```bash
+  cp .env.example .env
+  docker compose up -d --build
+  ```
+- **Render**: Connect repo with `render.yaml`.
+- **Fly.io**: `fly launch --no-deploy && fly volumes create rustchat_data --size 1 && fly deploy`
+- **Railway**: Connect repo with `railway.json`.
 
 ---
 
-## Option E: Local Development
+## Local Development
 
-```bash
-rustup target add wasm32-unknown-unknown
-cargo install cargo-leptos
-cp .env.example .env
-cargo leptos watch
-```
-Open `http://127.0.0.1:3000`.
+- **Netlify/WASM CSR mode (with Trunk)**:
+  ```bash
+  rustup target add wasm32-unknown-unknown
+  cargo install trunk
+  trunk serve
+  ```
+- **Full-Stack Axum SSR mode (with cargo-leptos)**:
+  ```bash
+  rustup target add wasm32-unknown-unknown
+  cargo install cargo-leptos
+  cp .env.example .env
+  cargo leptos watch
+  ```

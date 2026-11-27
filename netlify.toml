@@ -1,0 +1,24 @@
+[build]
+  command = "bash scripts/netlify-build.sh"
+  publish = "dist"
+
+[build.environment]
+  RUST_BACKTRACE = "1"
+  CARGO_TERM_COLOR = "always"
+
+[[edge_functions]]
+  path = "/api/health"
+  function = "health"
+
+[[edge_functions]]
+  path = "/api/config"
+  function = "config"
+
+[[edge_functions]]
+  path = "/api/chat/stream"
+  function = "chat-stream"
+
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

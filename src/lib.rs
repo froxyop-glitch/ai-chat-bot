@@ -11,6 +11,11 @@ pub mod image_service;
 #[cfg(feature = "ssr")]
 pub mod pdf_service;
 
+#[cfg(feature = "csr")]
+pub mod highlight_wasm;
+#[cfg(feature = "csr")]
+pub mod pdf_wasm;
+
 #[cfg(feature = "hydrate")]
 #[wasm_bindgen::prelude::wasm_bindgen]
 pub fn hydrate() {

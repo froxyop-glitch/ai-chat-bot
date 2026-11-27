@@ -1,4 +1,7 @@
-use crate::models::{ClientAiConfig, CodeArtifact, HighlightResponse, PdfRequest, SsePayload};
+use crate::models::{
+    ChatHistoryItem, ChatSession, ClientAiConfig, CodeArtifact, HighlightResponse, Message,
+    PdfRequest, SsePayload,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum MessageSegment {
@@ -197,9 +200,10 @@ fn format_bold(input: &str) -> String {
     out
 }
 
-#[cfg(feature = "hydrate")]
+#[cfg(any(feature = "hydrate", feature = "csr"))]
 pub mod wasm {
     use super::*;
+    #[allow(unused_imports)]
     use gloo_net::http::Request;
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
@@ -245,55 +249,133 @@ pub mod wasm {
         }
     }
 
+    pub fn load_local_chats() -> Vec<ChatSession> {
+        web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item("rustchat_chats").ok().flatten())
+            .and_then(|raw| serde_json::from_str::<Vec<ChatSession>>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_local_chats(chats: &[ChatSession]) {
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            if let Ok(json) = serde_json::to_string(chats) {
+                let _ = storage.set_item("rustchat_chats", &json);
+            }
+        }
+    }
+
+    pub fn load_local_messages(chat_id: &str) -> Vec<Message> {
+        let key = format!("rustchat_msgs_{}", chat_id);
+        web_sys::window()
+            .and_then(|w| w.local_storage().ok().flatten())
+            .and_then(|s| s.get_item(&key).ok().flatten())
+            .and_then(|raw| serde_json::from_str::<Vec<Message>>(&raw).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_local_messages(chat_id: &str, msgs: &[Message]) {
+        let key = format!("rustchat_msgs_{}", chat_id);
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            if let Ok(json) = serde_json::to_string(msgs) {
+                let _ = storage.set_item(&key, &json);
+            }
+        }
+    }
+
+    pub fn delete_local_messages(chat_id: &str) {
+        let key = format!("rustchat_msgs_{}", chat_id);
+        if let Some(storage) = web_sys::window().and_then(|w| w.local_storage().ok().flatten()) {
+            let _ = storage.remove_item(&key);
+        }
+    }
+
+    #[cfg(feature = "csr")]
+    pub fn create_pdf_blob_url(title: &str, markdown: &str) -> Option<String> {
+        let bytes = crate::pdf_wasm::generate_pdf_bytes(title, markdown);
+        let array = js_sys::Uint8Array::from(bytes.as_slice());
+        let parts = js_sys::Array::new();
+        parts.push(&array.buffer());
+        let opts = BlobPropertyBag::new();
+        opts.set_type("application/pdf");
+        let blob = Blob::new_with_u8_array_sequence_and_options(&parts, &opts).ok()?;
+        Url::create_object_url_with_blob(&blob).ok()
+    }
+
+    #[cfg(not(feature = "csr"))]
+    pub fn create_pdf_blob_url(_title: &str, _markdown: &str) -> Option<String> {
+        None
+    }
+
     pub async fn fetch_highlighted_code(
         code: String,
         language: String,
         dark_mode: bool,
     ) -> Option<String> {
-        let body = crate::models::HighlightRequest {
-            code,
-            language,
-            dark_mode,
-        };
-        let resp = Request::post("/api/highlight")
-            .json(&body)
-            .ok()?
-            .send()
-            .await
-            .ok()?;
-        let parsed: HighlightResponse = resp.json().await.ok()?;
-        Some(parsed.html)
+        #[cfg(feature = "csr")]
+        {
+            return Some(crate::highlight_wasm::highlight_code_wasm(
+                &code, &language, dark_mode,
+            ));
+        }
+
+        #[cfg(not(feature = "csr"))]
+        {
+            let body = crate::models::HighlightRequest {
+                code,
+                language,
+                dark_mode,
+            };
+            let resp = Request::post("/api/highlight")
+                .json(&body)
+                .ok()?
+                .send()
+                .await
+                .ok()?;
+            let parsed: HighlightResponse = resp.json().await.ok()?;
+            Some(parsed.html)
+        }
     }
 
     pub async fn download_pdf(title: String, markdown: String) -> Result<(), String> {
-        let req_body = PdfRequest {
-            markdown,
-            title: Some(title.clone()),
-            filename: Some(format!(
-                "{}.pdf",
-                title
-                    .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-                    .collect::<String>()
-                    .trim_matches('-')
-                    .to_lowercase()
-            )),
-        };
-
-        let resp = Request::post("/api/pdf")
-            .json(&req_body)
-            .map_err(|e| e.to_string())?
-            .send()
-            .await
-            .map_err(|e| e.to_string())?;
-
-        if !resp.ok() {
-            return Err(format!("PDF export failed with status {}", resp.status()));
+        #[cfg(feature = "csr")]
+        {
+            let bytes = crate::pdf_wasm::generate_pdf_bytes(&title, &markdown);
+            trigger_blob_download(&bytes, "application/pdf", "ai-document.pdf");
+            return Ok(());
         }
 
-        let bytes = resp.binary().await.map_err(|e| e.to_string())?;
-        trigger_blob_download(&bytes, "application/pdf", "ai-document.pdf");
-        Ok(())
+        #[cfg(not(feature = "csr"))]
+        {
+            let req_body = PdfRequest {
+                markdown,
+                title: Some(title.clone()),
+                filename: Some(format!(
+                    "{}.pdf",
+                    title
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                        .collect::<String>()
+                        .trim_matches('-')
+                        .to_lowercase()
+                )),
+            };
+
+            let resp = Request::post("/api/pdf")
+                .json(&req_body)
+                .map_err(|e| e.to_string())?
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+
+            if !resp.ok() {
+                return Err(format!("PDF export failed with status {}", resp.status()));
+            }
+
+            let bytes = resp.binary().await.map_err(|e| e.to_string())?;
+            trigger_blob_download(&bytes, "application/pdf", "ai-document.pdf");
+            Ok(())
+        }
     }
 
     pub fn trigger_blob_download(bytes: &[u8], mime: &str, filename: &str) {
@@ -329,6 +411,7 @@ pub mod wasm {
     pub async fn stream_chat_sse<F>(
         chat_id: String,
         message: String,
+        history: Vec<ChatHistoryItem>,
         config: Option<ClientAiConfig>,
         mut on_event: F,
     ) -> Result<(), String>
@@ -339,6 +422,7 @@ pub mod wasm {
         let payload = serde_json::to_string(&crate::models::ChatStreamRequest {
             chat_id,
             message,
+            history,
             config,
         })
         .map_err(|e| e.to_string())?;
@@ -424,9 +508,9 @@ pub mod wasm {
     }
 }
 
-#[cfg(not(feature = "hydrate"))]
+#[cfg(not(any(feature = "hydrate", feature = "csr")))]
 pub mod wasm {
-    use crate::models::{ClientAiConfig, SsePayload};
+    use crate::models::{ChatHistoryItem, ChatSession, ClientAiConfig, Message, SsePayload};
 
     pub fn copy_to_clipboard(_text: &str) {}
     pub fn load_dark_mode() -> bool {
@@ -437,6 +521,18 @@ pub mod wasm {
         ClientAiConfig::default()
     }
     pub fn save_client_config(_cfg: &ClientAiConfig) {}
+    pub fn load_local_chats() -> Vec<ChatSession> {
+        vec![]
+    }
+    pub fn save_local_chats(_chats: &[ChatSession]) {}
+    pub fn load_local_messages(_chat_id: &str) -> Vec<Message> {
+        vec![]
+    }
+    pub fn save_local_messages(_chat_id: &str, _msgs: &[Message]) {}
+    pub fn delete_local_messages(_chat_id: &str) {}
+    pub fn create_pdf_blob_url(_title: &str, _markdown: &str) -> Option<String> {
+        None
+    }
     pub async fn fetch_highlighted_code(
         _code: String,
         _language: String,
@@ -451,6 +547,7 @@ pub mod wasm {
     pub async fn stream_chat_sse<F>(
         _chat_id: String,
         _message: String,
+        _history: Vec<ChatHistoryItem>,
         _config: Option<ClientAiConfig>,
         _on_event: F,
     ) -> Result<(), String>

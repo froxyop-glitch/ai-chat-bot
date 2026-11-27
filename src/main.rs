@@ -384,5 +384,11 @@ async fn main() -> anyhow::Result<()> {
     server::run().await
 }
 
-#[cfg(not(feature = "ssr"))]
+#[cfg(feature = "csr")]
+fn main() {
+    console_error_panic_hook::set_once();
+    leptos::mount_to_body(rust_ai_chatbot::app::App);
+}
+
+#[cfg(all(not(feature = "ssr"), not(feature = "csr")))]
 pub fn main() {}

@@ -1,5 +1,7 @@
 /target
+/dist
 /data
+.netlify
 .env
 *.db
 *.db-shm
